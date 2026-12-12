@@ -1,0 +1,764 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>MiniCraft 3D - Switch Edition</title>
+  <style>
+    * { box-sizing: border-box; user-select: none; -webkit-user-select: none; }
+    body {
+      margin: 0;
+      padding: 0;
+      overflow: hidden;
+      background: #87ceeb;
+      font-family: 'Segoe UI', Tahoma, sans-serif;
+      touch-action: none;
+    }
+    canvas {
+      display: block;
+      width: 100vw;
+      height: 100vh;
+    }
+    #crosshair {
+      position: fixed;
+      top: 50%;
+      left: 50%;
+      width: 20px;
+      height: 20px;
+      transform: translate(-50%, -50%);
+      pointer-events: none;
+      z-index: 10;
+    }
+    #crosshair::before, #crosshair::after {
+      content: '';
+      position: absolute;
+      background: rgba(255, 255, 255, 0.85);
+      box-shadow: 0 0 2px #000;
+    }
+    #crosshair::before { top: 9px; left: 0; width: 20px; height: 2px; }
+    #crosshair::after { left: 9px; top: 0; width: 2px; height: 20px; }
+
+    #hotbar {
+      position: fixed;
+      bottom: 16px;
+      left: 50%;
+      transform: translateX(-50%);
+      display: flex;
+      gap: 8px;
+      background: rgba(0, 0, 0, 0.55);
+      padding: 6px;
+      border-radius: 10px;
+      border: 2px solid rgba(255, 255, 255, 0.25);
+      z-index: 20;
+    }
+    .slot {
+      width: 48px;
+      height: 48px;
+      border: 3px solid #555;
+      border-radius: 6px;
+      cursor: pointer;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      font-size: 11px;
+      font-weight: bold;
+      color: #fff;
+      text-shadow: 1px 1px 2px #000;
+      background-size: cover;
+      background-position: center;
+      image-rendering: pixelated;
+    }
+    .slot.active {
+      border-color: #ffffff;
+      transform: scale(1.1);
+      box-shadow: 0 0 10px rgba(255, 255, 255, 0.8);
+    }
+
+    #dpad {
+      position: fixed;
+      bottom: 24px;
+      right: 24px;
+      width: 156px;
+      height: 156px;
+      z-index: 20;
+    }
+    .pad-btn {
+      position: absolute;
+      width: 50px;
+      height: 50px;
+      background: rgba(0, 0, 0, 0.5);
+      border: 2px solid rgba(255, 255, 255, 0.4);
+      border-radius: 12px;
+      color: #fff;
+      font-size: 20px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+    }
+    .pad-btn.pressed { background: rgba(255, 255, 255, 0.45); transform: scale(0.95); }
+    #btn-up { top: 0; left: 53px; }
+    #btn-down { bottom: 0; left: 53px; }
+    #btn-left { top: 53px; left: 0; }
+    #btn-right { top: 53px; right: 0; }
+
+    #actions {
+      position: fixed;
+      bottom: 24px;
+      left: 24px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      z-index: 20;
+    }
+    .act-row {
+      display: flex;
+      gap: 12px;
+      justify-content: flex-start;
+    }
+    .act-btn {
+      width: 64px;
+      height: 64px;
+      border-radius: 50%;
+      background: rgba(0, 0, 0, 0.55);
+      border: 2px solid rgba(255, 255, 255, 0.45);
+      color: #fff;
+      font-size: 13px;
+      font-weight: bold;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+    }
+    .act-btn:active { background: rgba(255, 255, 255, 0.45); transform: scale(0.95); }
+
+    #look-zone {
+      position: fixed;
+      inset: 0;
+      z-index: 5;
+    }
+
+    #hud-top {
+      position: fixed;
+      top: 12px;
+      left: 16px;
+      background: rgba(0, 0, 0, 0.45);
+      color: #fff;
+      padding: 6px 14px;
+      border-radius: 14px;
+      font-size: 13px;
+      z-index: 20;
+      pointer-events: none;
+    }
+  </style>
+</head>
+<body>
+
+  <div id="hud-top">⛏️ MiniCraft 3D • v10 (Visée & Contrôles 100% alignés)</div>
+  <div id="crosshair"></div>
+  <div id="look-zone"></div>
+
+  <div id="actions">
+    <div class="act-row">
+      <div class="act-btn" id="btn-jump">⬆️<br>Saut</div>
+    </div>
+    <div class="act-row">
+      <div class="act-btn" id="btn-break" style="border-color:#ff6b6b;">⛏️<br>Casser</div>
+      <div class="act-btn" id="btn-place" style="border-color:#4ecca3;">🧱<br>Poser</div>
+    </div>
+  </div>
+
+  <div id="dpad">
+    <div class="pad-btn" id="btn-up">▲</div>
+    <div class="pad-btn" id="btn-left">◀</div>
+    <div class="pad-btn" id="btn-right">▶</div>
+    <div class="pad-btn" id="btn-down">▼</div>
+  </div>
+
+  <div id="hotbar"></div>
+  <canvas id="game"></canvas>
+
+  <script>
+    const canvas = document.getElementById('game');
+    const ctx = canvas.getContext('2d');
+
+    let W, H;
+    function resize() {
+      W = canvas.width = Math.floor(window.innerWidth * 0.75);
+      H = canvas.height = Math.floor(window.innerHeight * 0.75);
+      ctx.imageSmoothingEnabled = false;
+    }
+    window.addEventListener('resize', resize);
+    resize();
+
+    const BLOCKS = [
+      null,
+      {
+        name: 'Herbe',
+        texTop: 'herbe_haut.png',
+        texSide: 'herbe_cote.png',
+        texBottom: 'terre.png',
+        top: '#59a637', side: '#4a852c', bottom: '#795548'
+      },
+      {
+        name: 'Terre',
+        tex: 'terre.png',
+        top: '#795548', side: '#6d4c41', bottom: '#5d4037'
+      },
+      {
+        name: 'Pierre',
+        tex: 'pierre.png',
+        top: '#9e9e9e', side: '#757575', bottom: '#616161'
+      },
+      {
+        name: 'Bois',
+        texTop: 'bois_haut.png',
+        texSide: 'bois_cote.png',
+        texBottom: 'bois_haut.png',
+        top: '#a1887f', side: '#5d4037', bottom: '#a1887f'
+      },
+      {
+        name: 'Feuilles',
+        tex: 'feuilles.png',
+        top: '#388e3c', side: '#2e7d32', bottom: '#1b5e20'
+      },
+      {
+        name: 'Planches',
+        tex: 'planches.png',
+        top: '#5f4532', side: '#5f4532', bottom: '#5f4532'
+      },
+      {
+        name: 'Or',
+        tex: 'or.png',
+        top: '#fdd835', side: '#fbc02d', bottom: '#f57f17'
+      }
+    ];
+
+    const textures = {};
+
+    function loadFaceTexture(blockIndex, faceKey, filename, updateSlotIcon) {
+      if (!filename) return;
+      const img = new Image();
+      img.onload = () => {
+        if (!textures[blockIndex]) textures[blockIndex] = {};
+        textures[blockIndex][faceKey] = img;
+        if (updateSlotIcon) {
+          const slotEl = document.getElementById('slot-' + blockIndex);
+          if (slotEl) slotEl.style.backgroundImage = `url('${filename}')`;
+        }
+      };
+      img.src = filename;
+    }
+
+    BLOCKS.forEach((b, index) => {
+      if (!b) return;
+      if (b.tex) {
+        loadFaceTexture(index, 'top', b.tex, true);
+        loadFaceTexture(index, 'side', b.tex, false);
+        loadFaceTexture(index, 'bottom', b.tex, false);
+      } else {
+        loadFaceTexture(index, 'top', b.texTop, false);
+        loadFaceTexture(index, 'side', b.texSide, true);
+        loadFaceTexture(index, 'bottom', b.texBottom, false);
+      }
+    });
+
+    let selectedBlock = 1;
+
+    const hotbar = document.getElementById('hotbar');
+    for (let i = 1; i < BLOCKS.length; i++) {
+      const slot = document.createElement('div');
+      slot.id = 'slot-' + i;
+      slot.className = 'slot' + (i === 1 ? ' active' : '');
+      slot.style.backgroundColor = BLOCKS[i].top;
+      slot.textContent = BLOCKS[i].name;
+      const selectSlot = (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        selectedBlock = i;
+        document.querySelectorAll('.slot').forEach(s => s.classList.remove('active'));
+        slot.classList.add('active');
+      };
+      slot.addEventListener('touchstart', selectSlot, { passive: false });
+      slot.addEventListener('mousedown', selectSlot);
+      hotbar.appendChild(slot);
+    }
+
+    const WX = 24, WY = 16, WZ = 24;
+    const world = new Uint8Array(WX * WY * WZ);
+
+    function idx(x, y, z) {
+      return x + z * WX + y * WX * WZ;
+    }
+    function getBlock(x, y, z) {
+      if (x < 0 || x >= WX || y < 0 || y >= WY || z < 0 || z >= WZ) return 0;
+      return world[idx(x, y, z)];
+    }
+    function setBlock(x, y, z, val) {
+      if (x < 0 || x >= WX || y < 0 || y >= WY || z < 0 || z >= WZ) return;
+      world[idx(x, y, z)] = val;
+    }
+
+    for (let x = 0; x < WX; x++) {
+      for (let z = 0; z < WZ; z++) {
+        const h = 4 + Math.floor(Math.sin(x * 0.35) * 1.5 + Math.cos(z * 0.35) * 1.5);
+        for (let y = 0; y <= h; y++) {
+          if (y === h) setBlock(x, y, z, 1);
+          else if (y >= h - 2) setBlock(x, y, z, 2);
+          else setBlock(x, y, z, 3);
+        }
+      }
+    }
+    const tx = 14, tz = 14;
+    let th = 4;
+    while (getBlock(tx, th + 1, tz) !== 0) th++;
+    for (let y = 1; y <= 3; y++) setBlock(tx, th + y, tz, 4);
+    for (let dx = -1; dx <= 1; dx++) {
+      for (let dz = -1; dz <= 1; dz++) {
+        setBlock(tx + dx, th + 4, tz + dz, 5);
+        if (dx === 0 || dz === 0) setBlock(tx + dx, th + 5, tz + dz, 5);
+      }
+    }
+
+    const player = {
+      x: 10.5, y: 9, z: 10.5,
+      vx: 0, vy: 0, vz: 0,
+      yaw: 0.7, pitch: -0.2,
+      onGround: false
+    };
+
+    const keys = {};
+    window.addEventListener('keydown', e => {
+      keys[e.code] = true;
+      if (e.code === 'Space') jump();
+    });
+    window.addEventListener('keyup', e => keys[e.code] = false);
+    window.addEventListener('blur', () => {
+      for (let k in keys) keys[k] = false;
+      lookTouchId = null;
+    });
+
+    function bindHold(id, keyName) {
+      const el = document.getElementById(id);
+      const start = (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        keys[keyName] = true;
+        el.classList.add('pressed');
+      };
+      const end = (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        keys[keyName] = false;
+        el.classList.remove('pressed');
+      };
+      el.addEventListener('touchstart', start, { passive: false });
+      el.addEventListener('touchend', end, { passive: false });
+      el.addEventListener('touchcancel', end, { passive: false });
+      el.addEventListener('mousedown', start);
+      el.addEventListener('mouseup', end);
+      el.addEventListener('mouseleave', end);
+    }
+    bindHold('btn-up', 'KeyW');
+    bindHold('btn-down', 'KeyS');
+    bindHold('btn-left', 'KeyA');
+    bindHold('btn-right', 'KeyD');
+
+    function jump() {
+      if (player.onGround) {
+        player.vy = 0.22;
+        player.onGround = false;
+      }
+    }
+    const jumpBtn = document.getElementById('btn-jump');
+    jumpBtn.addEventListener('touchstart', e => { e.preventDefault(); e.stopPropagation(); jump(); }, { passive: false });
+    jumpBtn.addEventListener('mousedown', e => { e.stopPropagation(); jump(); });
+
+    const lookZone = document.getElementById('look-zone');
+    let lookTouchId = null;
+    let lastX = 0, lastY = 0;
+
+    lookZone.addEventListener('touchstart', e => {
+      e.preventDefault();
+      if (lookTouchId !== null) return;
+      const t = e.changedTouches[0];
+      lookTouchId = t.identifier;
+      lastX = t.clientX;
+      lastY = t.clientY;
+    }, { passive: false });
+
+    lookZone.addEventListener('touchmove', e => {
+      e.preventDefault();
+      if (lookTouchId === null) return;
+      for (let i = 0; i < e.changedTouches.length; i++) {
+        const t = e.changedTouches[i];
+        if (t.identifier === lookTouchId) {
+          const dx = t.clientX - lastX;
+          const dy = t.clientY - lastY;
+          player.yaw -= dx * 0.006;
+          player.pitch = Math.max(-1.4, Math.min(1.4, player.pitch - dy * 0.006));
+          lastX = t.clientX;
+          lastY = t.clientY;
+          break;
+        }
+      }
+    }, { passive: false });
+
+    const endLookTouch = (e) => {
+      for (let i = 0; i < e.changedTouches.length; i++) {
+        if (e.changedTouches[i].identifier === lookTouchId) {
+          lookTouchId = null;
+          break;
+        }
+      }
+    };
+    lookZone.addEventListener('touchend', endLookTouch);
+    lookZone.addEventListener('touchcancel', endLookTouch);
+
+    let mouseDown = false;
+    lookZone.addEventListener('mousedown', e => { mouseDown = true; lastX = e.clientX; lastY = e.clientY; });
+    window.addEventListener('mouseup', () => mouseDown = false);
+    window.addEventListener('mousemove', e => {
+      if (!mouseDown) return;
+      player.yaw -= (e.clientX - lastX) * 0.005;
+      player.pitch = Math.max(-1.4, Math.min(1.4, player.pitch - (e.clientY - lastY) * 0.005));
+      lastX = e.clientX;
+      lastY = e.clientY;
+    });
+
+    // Inverse exact de project() pour que le viseur central vise le point (rx=0, ry=0, fz=1) :
+    // Dans project() :
+    //   rx = x*cos(yaw) + z*sin(yaw) = 0
+    //   rz = -x*sin(yaw) + z*cos(yaw)
+    //   ry = y*cos(pitch) + rz*sin(pitch) = 0
+    //   fz = -y*sin(pitch) + rz*cos(pitch) = 1
+    // En inversant la rotation :
+    //   rz = cos(pitch), y = -sin(pitch)
+    //   x = -rz * sin(yaw) = -sin(yaw) * cos(pitch)
+    //   z =  rz * cos(yaw) =  cos(yaw) * cos(pitch)
+    function raycast() {
+      const cosP = Math.cos(player.pitch);
+      const dx = -Math.sin(player.yaw) * cosP;
+      const dy = -Math.sin(player.pitch);
+      const dz = Math.cos(player.yaw) * cosP;
+
+      let prevX = Math.floor(player.x);
+      let prevY = Math.floor(player.y + 1.5);
+      let prevZ = Math.floor(player.z);
+
+      for (let t = 0.2; t < 5.5; t += 0.05) {
+        const bx = Math.floor(player.x + dx * t);
+        const by = Math.floor(player.y + 1.5 + dy * t);
+        const bz = Math.floor(player.z + dz * t);
+        if (getBlock(bx, by, bz) !== 0) {
+          return { hit: [bx, by, bz], prev: [prevX, prevY, prevZ] };
+        }
+        prevX = bx; prevY = by; prevZ = bz;
+      }
+      return null;
+    }
+
+    function breakBlock() {
+      const res = raycast();
+      if (res && res.hit[1] > 0) {
+        setBlock(res.hit[0], res.hit[1], res.hit[2], 0);
+      }
+    }
+
+    function placeBlock() {
+      const res = raycast();
+      if (res) {
+        const [px, py, pz] = res.prev;
+        if (Math.floor(player.x) === px && Math.floor(player.z) === pz && (Math.floor(player.y) === py || Math.floor(player.y + 1) === py)) return;
+        setBlock(px, py, pz, selectedBlock);
+      }
+    }
+
+    const breakBtn = document.getElementById('btn-break');
+    breakBtn.addEventListener('touchstart', e => { e.preventDefault(); e.stopPropagation(); breakBlock(); }, { passive: false });
+    breakBtn.addEventListener('mousedown', e => { e.stopPropagation(); breakBlock(); });
+
+    const placeBtn = document.getElementById('btn-place');
+    placeBtn.addEventListener('touchstart', e => { e.preventDefault(); e.stopPropagation(); placeBlock(); }, { passive: false });
+    placeBtn.addEventListener('mousedown', e => { e.stopPropagation(); placeBlock(); });
+
+    function collides(nx, ny, nz) {
+      const r = 0.28;
+      for (let x = Math.floor(nx - r); x <= Math.floor(nx + r); x++) {
+        for (let y = Math.floor(ny); y <= Math.floor(ny + 1.6); y++) {
+          for (let z = Math.floor(nz - r); z <= Math.floor(nz + r); z++) {
+            if (getBlock(x, y, z) !== 0) return true;
+          }
+        }
+      }
+      return false;
+    }
+
+    function updatePhysics() {
+      const speed = 0.1;
+      const forwardX = -Math.sin(player.yaw);
+      const forwardZ = Math.cos(player.yaw);
+      const rightX = Math.cos(player.yaw);
+      const rightZ = Math.sin(player.yaw);
+
+      let mx = 0, mz = 0;
+      if (keys['KeyW'] || keys['ArrowUp'])    { mx += forwardX; mz += forwardZ; }
+      if (keys['KeyS'] || keys['ArrowDown'])  { mx -= forwardX; mz -= forwardZ; }
+      if (keys['KeyD'] || keys['ArrowRight']) { mx += rightX;   mz += rightZ; }
+      if (keys['KeyA'] || keys['ArrowLeft'])  { mx -= rightX;   mz -= rightZ; }
+
+      const len = Math.hypot(mx, mz);
+      if (len > 0) {
+        mx = (mx / len) * speed;
+        mz = (mz / len) * speed;
+      }
+
+      if (!collides(player.x + mx, player.y, player.z)) player.x += mx;
+      if (!collides(player.x, player.y, player.z + mz)) player.z += mz;
+
+      player.vy -= 0.014;
+      if (!collides(player.x, player.y + player.vy, player.z)) {
+        player.y += player.vy;
+        player.onGround = false;
+      } else {
+        if (player.vy < 0) player.onGround = true;
+        player.vy = 0;
+      }
+    }
+
+    const FACES = [
+      { dir: [0, 1, 0],  type: 'top',    verts: [[0,1,0],[1,1,0],[1,1,1],[0,1,1]] },
+      { dir: [0, -1, 0], type: 'bottom', verts: [[0,0,1],[1,0,1],[1,0,0],[0,0,0]] },
+      { dir: [0, 0, 1],  type: 'side',   verts: [[0,1,1],[1,1,1],[1,0,1],[0,0,1]] },
+      { dir: [0, 0, -1], type: 'side',   verts: [[1,1,0],[0,1,0],[0,0,0],[1,0,0]] },
+      { dir: [1, 0, 0],  type: 'side',   verts: [[1,1,1],[1,1,0],[1,0,0],[1,0,1]] },
+      { dir: [-1, 0, 0], type: 'side',   verts: [[0,1,0],[0,1,1],[0,0,1],[0,0,0]] }
+    ];
+
+    function drawSubQuad(img, p0, p1, p2, p3, sx, sy, sw, sh) {
+      ctx.save();
+      ctx.beginPath();
+      ctx.moveTo(p0.x, p0.y);
+      ctx.lineTo(p1.x, p1.y);
+      ctx.lineTo(p3.x, p3.y);
+      ctx.closePath();
+      ctx.clip();
+      ctx.setTransform(
+        (p1.x - p0.x) / sw, (p1.y - p0.y) / sw,
+        (p3.x - p0.x) / sh, (p3.y - p0.y) / sh,
+        p0.x, p0.y
+      );
+      ctx.drawImage(img, sx, sy, sw, sh, 0, 0, sw, sh);
+      ctx.restore();
+
+      const ox = p3.x - (p2.x - p1.x);
+      const oy = p3.y - (p2.y - p1.y);
+      ctx.save();
+      ctx.beginPath();
+      ctx.moveTo(p1.x, p1.y);
+      ctx.lineTo(p2.x, p2.y);
+      ctx.lineTo(p3.x, p3.y);
+      ctx.closePath();
+      ctx.clip();
+      ctx.setTransform(
+        (p2.x - p3.x) / sw, (p2.y - p3.y) / sw,
+        (p2.x - p1.x) / sh, (p2.y - p1.y) / sh,
+        ox, oy
+      );
+      ctx.drawImage(img, sx, sy, sw, sh, 0, 0, sw, sh);
+      ctx.restore();
+    }
+
+    function drawPerspectiveFace(img, worldVerts, projectFn, divs, shade) {
+      const w = img.width;
+      const h = img.height;
+      const v0 = worldVerts[0], v1 = worldVerts[1], v2 = worldVerts[2], v3 = worldVerts[3];
+
+      const grid = [];
+      for (let r = 0; r <= divs; r++) {
+        const t = r / divs;
+        const row = [];
+        for (let c = 0; c <= divs; c++) {
+          const s = c / divs;
+          const wx = (1 - t) * ((1 - s) * v0[0] + s * v1[0]) + t * ((1 - s) * v3[0] + s * v2[0]);
+          const wy = (1 - t) * ((1 - s) * v0[1] + s * v1[1]) + t * ((1 - s) * v3[1] + s * v2[1]);
+          const wz = (1 - t) * ((1 - s) * v0[2] + s * v1[2]) + t * ((1 - s) * v3[2] + s * v2[2]);
+          const p = projectFn(wx, wy, wz);
+          if (!p) return;
+          row.push(p);
+        }
+        grid.push(row);
+      }
+
+      const sw = w / divs;
+      const sh = h / divs;
+
+      for (let r = 0; r < divs; r++) {
+        for (let c = 0; c < divs; c++) {
+          drawSubQuad(
+            img,
+            grid[r][c],
+            grid[r][c + 1],
+            grid[r + 1][c + 1],
+            grid[r + 1][c],
+            c * sw,
+            r * sh,
+            sw,
+            sh
+          );
+        }
+      }
+
+      if (shade > 0) {
+        ctx.beginPath();
+        ctx.moveTo(grid[0][0].x, grid[0][0].y);
+        ctx.lineTo(grid[0][divs].x, grid[0][divs].y);
+        ctx.lineTo(grid[divs][divs].x, grid[divs][divs].y);
+        ctx.lineTo(grid[divs][0].x, grid[divs][0].y);
+        ctx.closePath();
+        ctx.fillStyle = `rgba(0, 0, 0, ${shade})`;
+        ctx.fill();
+      }
+    }
+
+    function render() {
+      ctx.fillStyle = '#87ceeb';
+      ctx.fillRect(0, 0, W, H);
+      ctx.imageSmoothingEnabled = false;
+
+      const camX = player.x;
+      const camY = player.y + 1.5;
+      const camZ = player.z;
+
+      const cosY = Math.cos(-player.yaw), sinY = Math.sin(-player.yaw);
+      const cosP = Math.cos(-player.pitch), sinP = Math.sin(-player.pitch);
+      const fov = H * 0.85;
+
+      function project(vx, vy, vz) {
+        let x = vx - camX;
+        let y = vy - camY;
+        let z = vz - camZ;
+
+        let rx = x * cosY - z * sinY;
+        let rz = x * sinY + z * cosY;
+
+        let ry = y * cosP - rz * sinP;
+        let fz = y * sinP + rz * cosP;
+
+        if (fz <= 0.1) return null;
+        return {
+          x: W / 2 + (rx / fz) * fov,
+          y: H / 2 - (ry / fz) * fov,
+          z: fz
+        };
+      }
+
+      const target = raycast();
+      const hitKey = target ? target.hit.join(',') : '';
+      const quadList = [];
+
+      const minX = Math.max(0, Math.floor(camX - 11));
+      const maxX = Math.min(WX - 1, Math.ceil(camX + 11));
+      const minZ = Math.max(0, Math.floor(camZ - 11));
+      const maxZ = Math.min(WZ - 1, Math.ceil(camZ + 11));
+
+      for (let x = minX; x <= maxX; x++) {
+        for (let y = 0; y < WY; y++) {
+          for (let z = minZ; z <= maxZ; z++) {
+            const b = getBlock(x, y, z);
+            if (b === 0) continue;
+
+            const isTargeted = (`${x},${y},${z}` === hitKey);
+
+            for (let f = 0; f < 6; f++) {
+              const face = FACES[f];
+              const nx = x + face.dir[0];
+              const ny = y + face.dir[1];
+              const nz = z + face.dir[2];
+
+              if (getBlock(nx, ny, nz) !== 0) continue;
+
+              const fcx = x + 0.5 + face.dir[0] * 0.5 - camX;
+              const fcy = y + 0.5 + face.dir[1] * 0.5 - camY;
+              const fcz = z + 0.5 + face.dir[2] * 0.5 - camZ;
+              if (fcx * face.dir[0] + fcy * face.dir[1] + fcz * face.dir[2] >= 0) continue;
+
+              const pts = [];
+              const worldVerts = [];
+              let behind = false;
+              let avgZ = 0;
+
+              for (let v = 0; v < 4; v++) {
+                const wx = x + face.verts[v][0];
+                const wy = y + face.verts[v][1];
+                const wz = z + face.verts[v][2];
+                const p = project(wx, wy, wz);
+                if (!p) { behind = true; break; }
+                pts.push(p);
+                worldVerts.push([wx, wy, wz]);
+                avgZ += p.z;
+              }
+              if (behind) continue;
+
+              quadList.push({
+                pts,
+                worldVerts,
+                depth: avgZ / 4,
+                blockId: b,
+                faceType: face.type,
+                color: BLOCKS[b][face.type],
+                targeted: isTargeted
+              });
+            }
+          }
+        }
+      }
+
+      quadList.sort((a, b) => b.depth - a.depth);
+
+      for (let i = 0; i < quadList.length; i++) {
+        const q = quadList[i];
+        const blockTex = textures[q.blockId];
+        const texImg = blockTex ? blockTex[q.faceType] : null;
+
+        ctx.beginPath();
+        ctx.moveTo(q.pts[0].x, q.pts[0].y);
+        ctx.lineTo(q.pts[1].x, q.pts[1].y);
+        ctx.lineTo(q.pts[2].x, q.pts[2].y);
+        ctx.lineTo(q.pts[3].x, q.pts[3].y);
+        ctx.closePath();
+        ctx.fillStyle = q.color;
+        ctx.fill();
+
+        if (texImg) {
+          const shade = q.faceType === 'top' ? 0 : (q.faceType === 'side' ? 0.18 : 0.35);
+          const divs = q.depth < 4.5 ? 4 : (q.depth < 8 ? 2 : 1);
+          drawPerspectiveFace(texImg, q.worldVerts, project, divs, shade);
+        }
+
+        if (q.targeted || !texImg) {
+          ctx.beginPath();
+          ctx.moveTo(q.pts[0].x, q.pts[0].y);
+          ctx.lineTo(q.pts[1].x, q.pts[1].y);
+          ctx.lineTo(q.pts[2].x, q.pts[2].y);
+          ctx.lineTo(q.pts[3].x, q.pts[3].y);
+          ctx.closePath();
+          ctx.strokeStyle = q.targeted ? '#ffffff' : 'rgba(0,0,0,0.22)';
+          ctx.lineWidth = q.targeted ? 2.5 : 1;
+          ctx.stroke();
+        }
+      }
+    }
+
+    function loop() {
+      updatePhysics();
+      render();
+      requestAnimationFrame(loop);
+    }
+
+    loop();
+  </script>
+</body>
+</html>
