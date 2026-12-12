@@ -185,11 +185,10 @@
     const ctx = canvas.getContext('2d', { alpha: false });
     const fpsEl = document.getElementById('fps');
 
-    let W, H;
+    let W, H, renderScale = 0.55;
     function resize() {
-      // Résolution optimisée à 55% (pixel-art net upscalé par le GPU de la Switch = 4x plus rapide)
-      W = canvas.width = Math.floor(window.innerWidth * 0.55);
-      H = canvas.height = Math.floor(window.innerHeight * 0.55);
+      W = canvas.width = Math.floor(window.innerWidth * renderScale);
+      H = canvas.height = Math.floor(window.innerHeight * renderScale);
       ctx.imageSmoothingEnabled = false;
     }
     window.addEventListener('resize', resize);
@@ -313,6 +312,7 @@
 
     const WX = 24, WY = 16, WZ = 24;
     const world = new Uint8Array(WX * WY * WZ);
+    const visibleFaces = new Uint8Array(WX * WY * WZ);
 
     function idx(x, y, z) {
       return x + z * WX + y * WX * WZ;
@@ -321,9 +321,31 @@
       if (x < 0 || x >= WX || y < 0 || y >= WY || z < 0 || z >= WZ) return 0;
       return world[idx(x, y, z)];
     }
+    function refreshVisibility(x, y, z) {
+      if (x < 0 || x >= WX || y < 0 || y >= WY || z < 0 || z >= WZ) return;
+      if (world[idx(x, y, z)] === 0) {
+        visibleFaces[idx(x, y, z)] = 0;
+        return;
+      }
+      let faces = 0;
+      if (getBlock(x, y + 1, z) === 0) faces |= 1;
+      if (getBlock(x, y - 1, z) === 0) faces |= 2;
+      if (getBlock(x, y, z + 1) === 0) faces |= 4;
+      if (getBlock(x, y, z - 1) === 0) faces |= 8;
+      if (getBlock(x + 1, y, z) === 0) faces |= 16;
+      if (getBlock(x - 1, y, z) === 0) faces |= 32;
+      visibleFaces[idx(x, y, z)] = faces;
+    }
     function setBlock(x, y, z, val) {
       if (x < 0 || x >= WX || y < 0 || y >= WY || z < 0 || z >= WZ) return;
       world[idx(x, y, z)] = val;
+      refreshVisibility(x, y, z);
+      refreshVisibility(x, y + 1, z);
+      refreshVisibility(x, y - 1, z);
+      refreshVisibility(x, y, z + 1);
+      refreshVisibility(x, y, z - 1);
+      refreshVisibility(x + 1, y, z);
+      refreshVisibility(x - 1, y, z);
     }
 
     for (let x = 0; x < WX; x++) {
@@ -344,6 +366,11 @@
       for (let dz = -1; dz <= 1; dz++) {
         setBlock(tx + dx, th + 4, tz + dz, 5);
         if (dx === 0 || dz === 0) setBlock(tx + dx, th + 5, tz + dz, 5);
+      }
+    }
+    for (let x = 0; x < WX; x++) {
+      for (let y = 0; y < WY; y++) {
+        for (let z = 0; z < WZ; z++) refreshVisibility(x, y, z);
       }
     }
 
@@ -671,19 +698,11 @@
             if (bx * fwdX + by * fwdY + bz * fwdZ < -1.2) continue;
 
             const isTargeted = (`${x},${y},${z}` === hitKey);
+            const exposedFaces = visibleFaces[idx(x, y, z)];
 
             for (let f = 0; f < 6; f++) {
+              if ((exposedFaces & (1 << f)) === 0) continue;
               const face = FACES[f];
-              const nx = x + face.dir[0];
-              const ny = y + face.dir[1];
-              const nz = z + face.dir[2];
-
-              if (getBlock(nx, ny, nz) !== 0) continue;
-
-              const fcx = bx + face.dir[0] * 0.5;
-              const fcy = by + face.dir[1] * 0.5;
-              const fcz = bz + face.dir[2] * 0.5;
-              if (fcx * face.dir[0] + fcy * face.dir[1] + fcz * face.dir[2] >= 0) continue;
 
               const pts = [];
               const worldVerts = [];
@@ -761,12 +780,29 @@
     }
 
     let frames = 0, lastFpsTime = performance.now();
+    let previousTime = performance.now();
+    let physicsAccumulator = 0;
+    const fixedStep = 1000 / 30;
     function loop(now) {
-      updatePhysics();
+      const elapsed = Math.min(now - previousTime, 100);
+      previousTime = now;
+      physicsAccumulator += elapsed;
+      while (physicsAccumulator >= fixedStep) {
+        updatePhysics();
+        physicsAccumulator -= fixedStep;
+      }
       render();
       frames++;
       if (now - lastFpsTime >= 1000) {
-        fpsEl.textContent = frames;
+        const measuredFps = frames;
+        fpsEl.textContent = measuredFps;
+        if (measuredFps < 45) {
+          renderScale = Math.max(0.42, renderScale - 0.03);
+          resize();
+        } else if (measuredFps >= 58 && renderScale < 0.55) {
+          renderScale = Math.min(0.55, renderScale + 0.02);
+          resize();
+        }
         frames = 0;
         lastFpsTime = now;
       }
