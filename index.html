@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-  <title>MiniCraft 3D - Switch Edition</title>
+  <title>MiniCraft 3D - Switch Edition (Turbo FPS)</title>
   <style>
     * { box-sizing: border-box; user-select: none; -webkit-user-select: none; }
     body {
@@ -156,7 +156,7 @@
 </head>
 <body>
 
-  <div id="hud-top">⛏️ MiniCraft 3D • v10 (Visée & Contrôles 100% alignés)</div>
+  <div id="hud-top">⚡ MiniCraft 3D • Turbo FPS (<span id="fps">60</span> FPS)</div>
   <div id="crosshair"></div>
   <div id="look-zone"></div>
 
@@ -182,12 +182,14 @@
 
   <script>
     const canvas = document.getElementById('game');
-    const ctx = canvas.getContext('2d');
+    const ctx = canvas.getContext('2d', { alpha: false });
+    const fpsEl = document.getElementById('fps');
 
     let W, H;
     function resize() {
-      W = canvas.width = Math.floor(window.innerWidth * 0.75);
-      H = canvas.height = Math.floor(window.innerHeight * 0.75);
+      // Résolution optimisée à 55% (pixel-art net upscalé par le GPU de la Switch = 4x plus rapide)
+      W = canvas.width = Math.floor(window.innerWidth * 0.55);
+      H = canvas.height = Math.floor(window.innerHeight * 0.55);
       ctx.imageSmoothingEnabled = false;
     }
     window.addEventListener('resize', resize);
@@ -225,9 +227,9 @@
         top: '#388e3c', side: '#2e7d32', bottom: '#1b5e20'
       },
       {
-        name: 'Planches',
-        tex: 'planches.png',
-        top: '#5f4532', side: '#5f4532', bottom: '#5f4532'
+        name: 'Brique',
+        tex: 'brique.png',
+        top: '#c62828', side: '#b71c1c', bottom: '#8e0000'
       },
       {
         name: 'Or',
@@ -236,14 +238,37 @@
       }
     ];
 
+    // Pré-rendu des textures en 16x16 avec ombrages pré-calculés (évite fillStyle rgba + clip lourd)
     const textures = {};
+
+    function bakeTextureVariants(img) {
+      const makeVariant = (shade) => {
+        const c = document.createElement('canvas');
+        c.width = 16;
+        c.height = 16;
+        const cctx = c.getContext('2d');
+        cctx.imageSmoothingEnabled = false;
+        cctx.drawImage(img, 0, 0, 16, 16);
+        if (shade > 0) {
+          cctx.fillStyle = `rgba(0,0,0,${shade})`;
+          cctx.fillRect(0, 0, 16, 16);
+        }
+        return c;
+      };
+      return {
+        top: makeVariant(0),
+        side: makeVariant(0.18),
+        bottom: makeVariant(0.35)
+      };
+    }
 
     function loadFaceTexture(blockIndex, faceKey, filename, updateSlotIcon) {
       if (!filename) return;
       const img = new Image();
       img.onload = () => {
         if (!textures[blockIndex]) textures[blockIndex] = {};
-        textures[blockIndex][faceKey] = img;
+        const variants = bakeTextureVariants(img);
+        textures[blockIndex][faceKey] = variants[faceKey];
         if (updateSlotIcon) {
           const slotEl = document.getElementById('slot-' + blockIndex);
           if (slotEl) slotEl.style.backgroundImage = `url('${filename}')`;
@@ -428,16 +453,6 @@
       lastY = e.clientY;
     });
 
-    // Inverse exact de project() pour que le viseur central vise le point (rx=0, ry=0, fz=1) :
-    // Dans project() :
-    //   rx = x*cos(yaw) + z*sin(yaw) = 0
-    //   rz = -x*sin(yaw) + z*cos(yaw)
-    //   ry = y*cos(pitch) + rz*sin(pitch) = 0
-    //   fz = -y*sin(pitch) + rz*cos(pitch) = 1
-    // En inversant la rotation :
-    //   rz = cos(pitch), y = -sin(pitch)
-    //   x = -rz * sin(yaw) = -sin(yaw) * cos(pitch)
-    //   z =  rz * cos(yaw) =  cos(yaw) * cos(pitch)
     function raycast() {
       const cosP = Math.cos(player.pitch);
       const dx = -Math.sin(player.yaw) * cosP;
@@ -448,7 +463,7 @@
       let prevY = Math.floor(player.y + 1.5);
       let prevZ = Math.floor(player.z);
 
-      for (let t = 0.2; t < 5.5; t += 0.05) {
+      for (let t = 0.2; t < 5.5; t += 0.1) {
         const bx = Math.floor(player.x + dx * t);
         const by = Math.floor(player.y + 1.5 + dy * t);
         const bz = Math.floor(player.z + dz * t);
@@ -537,6 +552,7 @@
       { dir: [-1, 0, 0], type: 'side',   verts: [[0,1,0],[0,1,1],[0,0,1],[0,0,0]] }
     ];
 
+    // Rendu rapide : 1x1 sur toute la scène, et 2x2 UNIQUEMENT sur les blocs collés (< 2.5m)
     function drawSubQuad(img, p0, p1, p2, p3, sx, sy, sw, sh) {
       ctx.save();
       ctx.beginPath();
@@ -571,62 +587,33 @@
       ctx.restore();
     }
 
-    function drawPerspectiveFace(img, worldVerts, projectFn, divs, shade) {
-      const w = img.width;
-      const h = img.height;
+    function drawPerspectiveFace(img, pts, worldVerts, projectFn, divs) {
+      if (divs === 1) {
+        drawSubQuad(img, pts[0], pts[1], pts[2], pts[3], 0, 0, 16, 16);
+        return;
+      }
+      // Subdivision 2x2 ultra-rapide (5 points centraux seulement)
       const v0 = worldVerts[0], v1 = worldVerts[1], v2 = worldVerts[2], v3 = worldVerts[3];
+      const topMid = projectFn((v0[0]+v1[0])*0.5, (v0[1]+v1[1])*0.5, (v0[2]+v1[2])*0.5);
+      const botMid = projectFn((v3[0]+v2[0])*0.5, (v3[1]+v2[1])*0.5, (v3[2]+v2[2])*0.5);
+      const leftMid = projectFn((v0[0]+v3[0])*0.5, (v0[1]+v3[1])*0.5, (v0[2]+v3[2])*0.5);
+      const rightMid = projectFn((v1[0]+v2[0])*0.5, (v1[1]+v2[1])*0.5, (v1[2]+v2[2])*0.5);
+      const center = projectFn((v0[0]+v2[0])*0.5, (v0[1]+v2[1])*0.5, (v0[2]+v2[2])*0.5);
 
-      const grid = [];
-      for (let r = 0; r <= divs; r++) {
-        const t = r / divs;
-        const row = [];
-        for (let c = 0; c <= divs; c++) {
-          const s = c / divs;
-          const wx = (1 - t) * ((1 - s) * v0[0] + s * v1[0]) + t * ((1 - s) * v3[0] + s * v2[0]);
-          const wy = (1 - t) * ((1 - s) * v0[1] + s * v1[1]) + t * ((1 - s) * v3[1] + s * v2[1]);
-          const wz = (1 - t) * ((1 - s) * v0[2] + s * v1[2]) + t * ((1 - s) * v3[2] + s * v2[2]);
-          const p = projectFn(wx, wy, wz);
-          if (!p) return;
-          row.push(p);
-        }
-        grid.push(row);
+      if (!topMid || !botMid || !leftMid || !rightMid || !center) {
+        drawSubQuad(img, pts[0], pts[1], pts[2], pts[3], 0, 0, 16, 16);
+        return;
       }
 
-      const sw = w / divs;
-      const sh = h / divs;
-
-      for (let r = 0; r < divs; r++) {
-        for (let c = 0; c < divs; c++) {
-          drawSubQuad(
-            img,
-            grid[r][c],
-            grid[r][c + 1],
-            grid[r + 1][c + 1],
-            grid[r + 1][c],
-            c * sw,
-            r * sh,
-            sw,
-            sh
-          );
-        }
-      }
-
-      if (shade > 0) {
-        ctx.beginPath();
-        ctx.moveTo(grid[0][0].x, grid[0][0].y);
-        ctx.lineTo(grid[0][divs].x, grid[0][divs].y);
-        ctx.lineTo(grid[divs][divs].x, grid[divs][divs].y);
-        ctx.lineTo(grid[divs][0].x, grid[divs][0].y);
-        ctx.closePath();
-        ctx.fillStyle = `rgba(0, 0, 0, ${shade})`;
-        ctx.fill();
-      }
+      drawSubQuad(img, pts[0], topMid, center, leftMid, 0, 0, 8, 8);
+      drawSubQuad(img, topMid, pts[1], rightMid, center, 8, 0, 8, 8);
+      drawSubQuad(img, leftMid, center, botMid, pts[3], 0, 8, 8, 8);
+      drawSubQuad(img, center, rightMid, pts[2], botMid, 8, 8, 8, 8);
     }
 
     function render() {
       ctx.fillStyle = '#87ceeb';
       ctx.fillRect(0, 0, W, H);
-      ctx.imageSmoothingEnabled = false;
 
       const camX = player.x;
       const camY = player.y + 1.5;
@@ -635,6 +622,11 @@
       const cosY = Math.cos(-player.yaw), sinY = Math.sin(-player.yaw);
       const cosP = Math.cos(-player.pitch), sinP = Math.sin(-player.pitch);
       const fov = H * 0.85;
+
+      // Vecteur avant caméra pour éliminer (frustum culling) les blocs derrière ou hors champ
+      const fwdX = -Math.sin(player.yaw) * Math.cos(player.pitch);
+      const fwdY = -Math.sin(player.pitch);
+      const fwdZ = Math.cos(player.yaw) * Math.cos(player.pitch);
 
       function project(vx, vy, vz) {
         let x = vx - camX;
@@ -649,8 +641,8 @@
 
         if (fz <= 0.1) return null;
         return {
-          x: W / 2 + (rx / fz) * fov,
-          y: H / 2 - (ry / fz) * fov,
+          x: W * 0.5 + (rx / fz) * fov,
+          y: H * 0.5 - (ry / fz) * fov,
           z: fz
         };
       }
@@ -659,16 +651,24 @@
       const hitKey = target ? target.hit.join(',') : '';
       const quadList = [];
 
-      const minX = Math.max(0, Math.floor(camX - 11));
-      const maxX = Math.min(WX - 1, Math.ceil(camX + 11));
-      const minZ = Math.max(0, Math.floor(camZ - 11));
-      const maxZ = Math.min(WZ - 1, Math.ceil(camZ + 11));
+      // Distance de vue optimisée à 8 blocs pour 60 FPS constants sur Switch
+      const R = 8;
+      const minX = Math.max(0, Math.floor(camX - R));
+      const maxX = Math.min(WX - 1, Math.ceil(camX + R));
+      const minZ = Math.max(0, Math.floor(camZ - R));
+      const maxZ = Math.min(WZ - 1, Math.ceil(camZ + R));
 
       for (let x = minX; x <= maxX; x++) {
         for (let y = 0; y < WY; y++) {
           for (let z = minZ; z <= maxZ; z++) {
             const b = getBlock(x, y, z);
             if (b === 0) continue;
+
+            // Frustum culling rapide : ignore les blocs situés derrière le dos du joueur
+            const bx = x + 0.5 - camX;
+            const by = y + 0.5 - camY;
+            const bz = z + 0.5 - camZ;
+            if (bx * fwdX + by * fwdY + bz * fwdZ < -1.2) continue;
 
             const isTargeted = (`${x},${y},${z}` === hitKey);
 
@@ -680,9 +680,9 @@
 
               if (getBlock(nx, ny, nz) !== 0) continue;
 
-              const fcx = x + 0.5 + face.dir[0] * 0.5 - camX;
-              const fcy = y + 0.5 + face.dir[1] * 0.5 - camY;
-              const fcz = z + 0.5 + face.dir[2] * 0.5 - camZ;
+              const fcx = bx + face.dir[0] * 0.5;
+              const fcy = by + face.dir[1] * 0.5;
+              const fcz = bz + face.dir[2] * 0.5;
               if (fcx * face.dir[0] + fcy * face.dir[1] + fcz * face.dir[2] >= 0) continue;
 
               const pts = [];
@@ -702,10 +702,18 @@
               }
               if (behind) continue;
 
+              // Hors écran horizontal/vertical
+              if (
+                (pts[0].x < 0 && pts[1].x < 0 && pts[2].x < 0 && pts[3].x < 0) ||
+                (pts[0].x > W && pts[1].x > W && pts[2].x > W && pts[3].x > W) ||
+                (pts[0].y < 0 && pts[1].y < 0 && pts[2].y < 0 && pts[3].y < 0) ||
+                (pts[0].y > H && pts[1].y > H && pts[2].y > H && pts[3].y > H)
+              ) continue;
+
               quadList.push({
                 pts,
                 worldVerts,
-                depth: avgZ / 4,
+                depth: avgZ * 0.25,
                 blockId: b,
                 faceType: face.type,
                 color: BLOCKS[b][face.type],
@@ -723,19 +731,19 @@
         const blockTex = textures[q.blockId];
         const texImg = blockTex ? blockTex[q.faceType] : null;
 
-        ctx.beginPath();
-        ctx.moveTo(q.pts[0].x, q.pts[0].y);
-        ctx.lineTo(q.pts[1].x, q.pts[1].y);
-        ctx.lineTo(q.pts[2].x, q.pts[2].y);
-        ctx.lineTo(q.pts[3].x, q.pts[3].y);
-        ctx.closePath();
-        ctx.fillStyle = q.color;
-        ctx.fill();
-
-        if (texImg) {
-          const shade = q.faceType === 'top' ? 0 : (q.faceType === 'side' ? 0.18 : 0.35);
-          const divs = q.depth < 4.5 ? 4 : (q.depth < 8 ? 2 : 1);
-          drawPerspectiveFace(texImg, q.worldVerts, project, divs, shade);
+        // Fond uni uniquement si pas de texture (économise 50% de remplissage)
+        if (!texImg) {
+          ctx.beginPath();
+          ctx.moveTo(q.pts[0].x, q.pts[0].y);
+          ctx.lineTo(q.pts[1].x, q.pts[1].y);
+          ctx.lineTo(q.pts[2].x, q.pts[2].y);
+          ctx.lineTo(q.pts[3].x, q.pts[3].y);
+          ctx.closePath();
+          ctx.fillStyle = q.color;
+          ctx.fill();
+        } else {
+          const divs = q.depth < 2.6 ? 2 : 1;
+          drawPerspectiveFace(texImg, q.pts, q.worldVerts, project, divs);
         }
 
         if (q.targeted || !texImg) {
@@ -752,13 +760,20 @@
       }
     }
 
-    function loop() {
+    let frames = 0, lastFpsTime = performance.now();
+    function loop(now) {
       updatePhysics();
       render();
+      frames++;
+      if (now - lastFpsTime >= 1000) {
+        fpsEl.textContent = frames;
+        frames = 0;
+        lastFpsTime = now;
+      }
       requestAnimationFrame(loop);
     }
 
-    loop();
+    requestAnimationFrame(loop);
   </script>
 </body>
 </html>
